@@ -684,6 +684,7 @@ import { AutoParallelCoordinator } from "./auto-parallel";
 import { LeftoverProcessTracker } from "./leftover-processes";
 import { EAGER_TODO_PRELUDE_MESSAGE_TYPE, TodoTracker, type TodoTrackerHost } from "./todo-tracker";
 import { TtsrCoordinator, type TtsrCoordinatorHost } from "./ttsr-coordinator";
+import { TurnSnapshots } from "../snapshots/turn-snapshots";
 
 import { cfgAdvisorEnabled, cfgAdvisorMaxNotesPerUpdate } from "../advisor/settings";
 import { cfgDisasmBackend } from "../disasm/active";
@@ -706,6 +707,7 @@ import {
 	cfgRetryUsageAwareFallback,
 	cfgSampling,
 	cfgSkillful,
+	cfgWorkbenchSnapshots,
 	cfgTierAdvisor,
 	cfgTierAnthropic,
 	cfgTierDevin,
@@ -1348,6 +1350,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Last (enable, providerId) tuple resolved by `#syncAppendOnlyContext` — used to skip no-op invalidations. */
 	#lastAppendOnlyResolution?: { enable: boolean; providerId: string | undefined };
 	#eventListeners: AgentSessionEventListener[] = [];
+	/** Private per-turn file snapshots for line-level undo; enabled by `workbench.snapshots`. */
+	readonly #snapshots = new TurnSnapshots();
 	#activeToolExecutionUpdates = new Map<string, Extract<AgentSessionEvent, { type: "tool_execution_update" }>>();
 	/**
 	 * Calls of this logical session that returned while their background job runs. The job's settled frame
@@ -5869,6 +5873,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#openRun();
 			this.#runEpoch++;
 			this.#maintenance.noteTurnStarted();
+			if (cfgWorkbenchSnapshots.get(this.settings)) {
+				this.#snapshots.begin(this.sessionManager.getCwd(), this.sessionManager.getSessionId(), "turn");
+			}
 		}
 		// This must happen before event fan-out awaits: streamed tool-call deltas
 		// can otherwise queue validation that a delayed turn-start reset erases.
@@ -6054,6 +6061,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			event.type === "message_end"
 				? this.#queueMessageEndPersistence(event.message, eventPromptGeneration)
 				: undefined;
+		// Close the turn's snapshot at the run boundary so undo cannot claim later edits as its work.
+		if (event.type === "agent_end") await this.#snapshots.end();
 
 		if (event.type !== "agent_end") {
 			try {
@@ -7086,6 +7095,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * non-loop execution still emit there).
 	 */
 	async #beforeToolCall(ctx: BeforeToolCallContext, signal?: AbortSignal): Promise<BeforeToolCallResult | undefined> {
+		// A tool must not edit files before this run's start snapshot is on disk.
+		await this.#snapshots.ready();
 		const runner = this.#extensionRunner;
 		runner?.markLoopToolCall?.(ctx.toolCall.id, ctx.tool.name);
 		const ttsrResult = await this.#ttsr.beforeToolCall(ctx);

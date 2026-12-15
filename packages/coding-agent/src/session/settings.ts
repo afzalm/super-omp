@@ -541,6 +541,18 @@ export const cfgFreeHandWorkflow = register({
 	},
 });
 
+export const cfgWorkbenchSnapshots = register({
+	id: "workbench.snapshots",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "interaction",
+		group: "Workbench",
+		label: "Turn Snapshots",
+		description: "Record private per-turn file snapshots so agent edits can be undone line by line.",
+	},
+});
+
 export const cfgIncludeWorkspaceTree = register({
 	id: "includeWorkspaceTree",
 	type: "boolean",

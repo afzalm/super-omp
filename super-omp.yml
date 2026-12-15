@@ -1,2 +1,4 @@
 workflow:
   freehand: true
+workbench:
+  snapshots: true

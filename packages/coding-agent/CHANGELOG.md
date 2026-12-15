@@ -23,6 +23,7 @@
 
 - Enable `workflow.freehand` for FreeHand-inspired coding guidance and model-visible usage updates after tool calls.
 - Super OMP asks before loading a new project and remembers the decision per profile. Use `bun run super-omp:trust --cwd <folder>` to review it.
+- Turn snapshots record private per-turn file checkpoints so agent edits can be undone line by line when `workbench.snapshots` is enabled.
 
 ## [19.6.1] - 2026-12-14
 

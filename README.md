@@ -51,6 +51,8 @@ workflow:
   freehand: true
 ```
 
+The launcher also enables `workbench.snapshots`, which records private per-turn file snapshots under `~/.omp/snapshots/` so agent edits can be undone line by line while keeping your own edits.
+
 Use your usual model and tools, or add `--tools bash` for a shell-only run. The [integration strategy](SUPER_OMP_INTEGRATION_STRATEGY.md) covers the workbench and deeper runtime integration.
 
 ## Install
