@@ -36,6 +36,23 @@ The most capable agent surface that ships. Continuously tuned by real-world use 
 > while we evaluate how open contributions go. Depending on the results, the
 > vouch system may return.
 
+## Super OMP
+
+Super OMP adds an opt-in workflow inspired by the bundled [FreeHand 0.1.5](enhancer/FreeHand-0.1.5/README.md). It guides the agent to use the tools available in its OMP session, look up command help on demand, try a different route when blocked, and carry forward only the context it needs.
+
+From a prepared source checkout, run `bun run super-omp` or `bun run super-omp --cwd /path/to/project`. After tool calls the model receives a compact update with estimated context use, reported token totals, and available cost and elapsed time. The update travels with the next request.
+
+On first launch, review the project directory before OMP loads its instructions, plugins and MCP configuration. Each profile remembers decisions for exact physical directories in `workbench.sqlite3`. To review or revoke trust, run `bun run super-omp:trust --cwd /path/to/project` and answer yes or no. For print, RPC and ACP, review each directory in an interactive terminal first. Trust controls project loading. Agent commands still run with the user's filesystem access and shell environment.
+
+The launcher loads [super-omp.yml](super-omp.yml) for one run. To enable just the coding workflow across sessions in a build of this fork, set this in `~/.omp/config.yml`.
+
+```yaml
+workflow:
+  freehand: true
+```
+
+Use your usual model and tools, or add `--tools bash` for a shell-only run. The [integration strategy](SUPER_OMP_INTEGRATION_STRATEGY.md) covers the workbench and deeper runtime integration.
+
 ## Install
 
 **macOS · Linux**

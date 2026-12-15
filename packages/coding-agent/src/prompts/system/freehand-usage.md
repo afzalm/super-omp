@@ -1,0 +1,1 @@
+[FreeHand] {% if context %}Context ~{{context}}{% if window %}/{{window}}{% endif %} · {% endif %}Reported {{tokens}} tokens{% if partial %} (partial){% endif %}{% if cost %} · estimated ${{cost}}{% endif %}{% if elapsed %} · run {{elapsed}}{% endif %}

@@ -26,6 +26,7 @@ export interface BashApprovalPatternRule {
 const EMPTY_BASH_PATTERNS: BashApprovalPatternRule[] = [];
 
 const EMPTY_STRING_ARRAY: string[] = [];
+const EMPTY_STRING_RECORD: Record<string, string> = {};
 
 // Perl keeps reading switches after consuming an argument to -e/-E, -I, or -m/-M.
 // Treat quoted and escaped text as part of that argument, not as more switches.
@@ -229,6 +230,62 @@ export const cfgBashDirenvLoadTimeoutMs = register({
 			"Max wait for embedded .envrc evaluation (a cold devenv shell can be slow); on timeout the session runs without its exports",
 	},
 });
+
+export const cfgBashEnvPolicyInherit = register({
+	id: "bash.environmentPolicy.inherit",
+	type: "enum",
+	values: ["all", "core", "none"] as const,
+	default: "all",
+	ui: {
+		tab: "shell",
+		group: "Bash",
+		label: "Shell Environment Inherit",
+		description: "Base host environment inherited by bash commands: all host vars, core POSIX/OMP vars only, or none",
+	},
+});
+
+export const cfgBashEnvPolicyIgnoreDefaultExcludes = register({
+	id: "bash.environmentPolicy.ignoreDefaultExcludes",
+	type: "boolean",
+	default: true,
+	ui: {
+		tab: "shell",
+		group: "Bash",
+		label: "Ignore Default Credential Excludes",
+		description:
+			"When false, drop environment variables matching *KEY*, *SECRET*, or *TOKEN* (case-insensitive) from bash commands",
+	},
+});
+
+export const cfgBashEnvPolicyExclude = register({
+	id: "bash.environmentPolicy.exclude",
+	type: "array",
+	default: EMPTY_STRING_ARRAY,
+});
+
+export const cfgBashEnvPolicyIncludeOnly = register({
+	id: "bash.environmentPolicy.includeOnly",
+	type: "array",
+	default: EMPTY_STRING_ARRAY,
+});
+
+export const cfgBashEnvPolicySet = register({
+	id: "bash.environmentPolicy.set",
+	type: "record",
+	default: EMPTY_STRING_RECORD,
+});
+
+/** Subprocess environment filtering configuration (`bash.environmentPolicy.*`). */
+export const cfgBashEnvironmentPolicy = combine({
+	inherit: cfgBashEnvPolicyInherit,
+	ignoreDefaultExcludes: cfgBashEnvPolicyIgnoreDefaultExcludes,
+	exclude: cfgBashEnvPolicyExclude,
+	includeOnly: cfgBashEnvPolicyIncludeOnly,
+	set: cfgBashEnvPolicySet,
+});
+
+/** Subprocess environment filtering configuration ({@link cfgBashEnvironmentPolicy}). */
+export type ShellEnvironmentPolicy = SettingValueOf<typeof cfgBashEnvironmentPolicy>;
 
 // Shell output minimizer
 export const cfgShellMinimizerEnabled = register({

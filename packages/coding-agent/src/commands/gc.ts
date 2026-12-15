@@ -34,6 +34,10 @@ export default class Gc extends Command {
 		"stale-retain-days": Flags.integer({ description: "Minimum debug report/collab replica age before pruning" }),
 		"compress-after-days": Flags.integer({ description: "Minimum idle days before compressing a session" }),
 		"strip-after-days": Flags.integer({ description: "Minimum idle days before stripping a session" }),
+		workspaces: Flags.boolean({
+			description: "Inspect and prune unreferenced No-project workspaces and expired Trash entries",
+		}),
+		"trash-retain-days": Flags.integer({ description: "Minimum Trash entry age in days before pruning" }),
 	};
 
 	async run(): Promise<void> {
@@ -49,6 +53,7 @@ export default class Gc extends Command {
 				stale: flags.stale,
 				compress: flags.compress,
 				strip: flags.strip,
+				workspaces: flags.workspaces,
 				coldArchiveAfterDays: flags["cold-archive-after-days"],
 				retainNewestGlobal: flags["retain-newest-global"],
 				retainNewestPerCwd: flags["retain-newest-per-cwd"],
@@ -56,6 +61,7 @@ export default class Gc extends Command {
 				staleRetainDays: flags["stale-retain-days"],
 				compressAfterDays: flags["compress-after-days"],
 				stripAfterDays: flags["strip-after-days"],
+				trashRetainDays: flags["trash-retain-days"],
 			},
 			progress: process.stderr,
 		};

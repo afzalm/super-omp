@@ -129,6 +129,7 @@ import {
 	cfgBashAllowCompoundCommands,
 	cfgBashDirenv,
 	cfgBashDirenvLoadTimeoutMs,
+	cfgBashEnvironmentPolicy,
 	cfgBashGitGuard,
 	cfgBashPatterns,
 } from "../exec/settings";
@@ -1301,6 +1302,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				sessionKey: `${sessionKey}:async:service-env:${crypto.randomUUID()}`,
 				seedSessionKey: sessionKey,
 				minimize: !nativeShapingOff(this.session),
+				environmentPolicy: cfgBashEnvironmentPolicy.get(this.session.settings),
 				gitGuard: cfgBashGitGuard.get(this.session.settings),
 				ovnfs: ovnfsCommand(this.session.settings),
 				timeout: 10_000,
@@ -1823,6 +1825,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 							notifyAllowance,
 						}),
 						signal: runSignal,
+						environmentPolicy: cfgBashEnvironmentPolicy.get(this.session.settings),
 						gitGuard: cfgBashGitGuard.get(this.session.settings),
 						ovnfs: ovnfsCommand(this.session.settings),
 						// Bound to the job's own signal: the job outlives the call that started it.
@@ -2747,6 +2750,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						notify,
 						notifyAllowance: notify ? new NotifyAllowance(timeoutMs !== undefined) : undefined,
 					}),
+					environmentPolicy: cfgBashEnvironmentPolicy.get(this.session.settings),
 					gitGuard: cfgBashGitGuard.get(this.session.settings),
 					ovnfs: ovnfsCommand(this.session.settings),
 					filesystem: this.#urlFilesystem(

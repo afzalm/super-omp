@@ -66,6 +66,8 @@
 	"scripts": {
 		"setup": "bun scripts/setup.ts",
 		"dev": "bun --cwd=packages/coding-agent src/cli.ts",
+		"super-omp": "OMP_WORKBENCH_TRUST=1 bun --no-env-file packages/coding-agent/src/cli.ts --config \"$PWD/super-omp.yml\"",
+		"super-omp:trust": "OMP_WORKBENCH_TRUST=review bun --no-env-file packages/coding-agent/src/cli.ts",
 		"dev:timing": "PI_TIMING=x bun --cwd=packages/coding-agent src/cli.ts",
 		"stats": "bun --cwd=packages/coding-agent src/cli.ts stats",
 		"collab:web:dev": "bun --cwd=packages/collab-web run dev",

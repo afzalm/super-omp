@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { resolveDelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -30,6 +31,43 @@ async function start(options: Partial<CreateAgentSessionOptions>, nativeTemplate
 		await Bun.write(kit.dir.join("project", CONFIG_DIR_NAME, "SYSTEM_TEMPLATE.md"), nativeTemplate);
 	return kit.start({ cwd, agentDir: kit.dir.join("agent"), settings: Settings.isolated(), ...options });
 }
+
+describe("SDK FreeHand workflow", () => {
+	it.each([true, false])("meters tool continuations without prolonging a run (case %#)", async enabled => {
+		const session = await start({
+			toolNames: ["read"],
+			settings: Settings.isolated({ "workflow.freehand": enabled }),
+		});
+		await Bun.write(kit.dir.join("project", "input.txt"), "sample");
+		const model = createMockModel({
+			responses: [
+				{
+					content: [{ type: "toolCall", name: "read", arguments: { path: "input.txt" } }],
+					usage: { input: 1200, output: 34, totalTokens: 1234, cost: { total: 0.125 } },
+				},
+				{ content: ["done"] },
+			],
+		});
+		session.agent.streamFn = model.stream;
+		await session.prompt("Read input.txt");
+		expect(model.calls).toHaveLength(2);
+		const continuation = JSON.stringify(model.calls[1]!.context.messages);
+		expect(continuation).toContain("sample");
+		expect(continuation.includes("1234 tokens")).toBe(enabled);
+		expect(continuation.includes("$0.1250")).toBe(enabled);
+	});
+
+	it("adds workflow guidance to a Bash-only session without changing its tool list or caller guidance", async () => {
+		const options = { toolNames: ["bash"], appendSystemPrompt: "Caller guidance." };
+		const baseline = await start(options);
+		const freeHand = await start({ ...options, settings: Settings.isolated({ "workflow.freehand": true }) });
+		const systemPrompt = freeHand.agent.state.systemPrompt.join("\n");
+		expect(baseline.agent.state.systemPrompt.join("\n")).not.toContain("## FreeHand workflow");
+		expect(systemPrompt).toContain("## FreeHand workflow");
+		expect(systemPrompt).toContain("Caller guidance.");
+		expect(freeHand.getActiveToolNames()).toEqual(baseline.getActiveToolNames());
+	});
+});
 
 describe("SDK systemPrompt replacements", () => {
 	it.each<{ lane: string; native: string; systemPrompt: string | string[] }>([

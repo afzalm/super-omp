@@ -171,6 +171,7 @@ import {
 	normalizeSessionWorkspace,
 	normalizeWorkspaceDirectory,
 } from "./session-workspace";
+import { requireWorkbenchTrust } from "./repo-trust";
 import {
 	recordPredictionAcceptance,
 	recordPredictionOffers,
@@ -3497,6 +3498,7 @@ export class SessionManager {
 	async moveTo(newCwd: string, targetSessionDir?: string): Promise<void> {
 		using _writer = this.#moveWriter.enter();
 		const resolvedCwd = path.resolve(newCwd);
+		await requireWorkbenchTrust(resolvedCwd);
 		const resolvedTargetDir = targetSessionDir ? path.resolve(targetSessionDir) : undefined;
 		const managedRoot = resolveManagedSessionRoot(this.#sessionDir, this.#cwd);
 		const nextSessionDir =
@@ -4187,6 +4189,7 @@ export class SessionManager {
 		if (resolved === path.resolve(this.#cwd)) {
 			throw new Error("The current working directory is already the primary workspace root.");
 		}
+		await requireWorkbenchTrust(resolved);
 		if (this.#additionalDirectories.includes(resolved)) return null;
 		const next = [...this.#additionalDirectories, resolved];
 		this.#updateOwner(this.#sessionFile, this.#cwd, next);
@@ -4231,6 +4234,9 @@ export class SessionManager {
 	async setAdditionalDirectories(directories: string[]): Promise<void> {
 		using _writer = this.#moveWriter.enter();
 		const workspace = normalizeSessionWorkspace({ cwd: this.#cwd, directories });
+		if (process.env.OMP_WORKBENCH_TRUST === "1") {
+			for (const directory of workspace.directories) await requireWorkbenchTrust(directory);
+		}
 		const next = additionalWorkspaceDirectories(workspace);
 		if (
 			next.length === this.#additionalDirectories.length &&

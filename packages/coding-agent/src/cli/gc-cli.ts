@@ -63,10 +63,19 @@ import {
 	cfgGcStaleRetainNewest,
 	cfgGcStrip,
 	cfgGcStripAfterDays,
+	cfgGcTrashRetainDays,
 	cfgGcWal,
+	cfgGcWorkspaces,
 } from "./gc-settings";
 import { applyStrip, planStrip, type StripPlan } from "./gc-strip";
 import { createProgressTracker, type ProgressOutput, type ProgressTracker } from "./progress-reporter";
+import {
+	inspectWorkspaces,
+	listTrashedSessions,
+	type NoProjectWorkspaceInfo,
+	purgeTrashedSession,
+	WorkbenchStore,
+} from "../workbench";
 
 const BLOB_FILE_RE = /^([a-f0-9]{64})(?:\.[A-Za-z0-9][A-Za-z0-9._-]{0,31})?$/;
 const BLOB_REF_RE = /\bblob:sha256:([a-f0-9]{64})\b/gi;
@@ -107,6 +116,7 @@ export interface GcCommandFlags {
 	stale?: boolean;
 	compress?: boolean;
 	strip?: boolean;
+	workspaces?: boolean;
 	coldArchiveAfterDays?: number;
 	retainNewestGlobal?: number;
 	retainNewestPerCwd?: number;
@@ -114,6 +124,9 @@ export interface GcCommandFlags {
 	staleRetainDays?: number;
 	compressAfterDays?: number;
 	stripAfterDays?: number;
+	trashRetainDays?: number;
+	/** Optional override for the workbench root directory (defaults to the config root paired with `agentDir`). */
+	workbenchRoot?: string;
 }
 
 export interface GcCommandArgs {
@@ -225,6 +238,22 @@ export interface StripGcResult {
 	errors: string[];
 }
 
+export interface WorkspacesGcResult {
+	workspacesScanned: number;
+	referencedWorkspaces: number;
+	unreferencedWorkspaces: number;
+	wouldDeleteWorkspaces: number;
+	deletedWorkspaces: number;
+	workspaceBytes: number;
+	workspaces: NoProjectWorkspaceInfo[];
+	trashScanned: number;
+	expiredTrash: number;
+	wouldDeleteTrash: number;
+	deletedTrash: number;
+	trashBytes: number;
+	errors: string[];
+}
+
 export interface GcResult {
 	agentDir: string;
 	apply: boolean;
@@ -233,6 +262,7 @@ export interface GcResult {
 	blobs?: BlobGcResult;
 	archive?: ArchiveGcResult;
 	compress?: CompressGcResult;
+	workspaces?: WorkspacesGcResult;
 	wal?: WalGcResult;
 	lockPath: string;
 }
@@ -271,6 +301,7 @@ interface ResolvedGcOptions {
 	runStale: boolean;
 	runCompress: boolean;
 	runStrip: boolean;
+	runWorkspaces: boolean;
 	coldArchiveAfterDays: number;
 	retainNewestGlobal: number;
 	retainNewestPerCwd: number;
@@ -278,6 +309,8 @@ interface ResolvedGcOptions {
 	staleRetainDays: number;
 	compressAfterDays: number;
 	stripAfterDays: number;
+	trashRetainDays: number;
+	workbenchRoot?: string;
 	walBusyTimeoutMs: number;
 	/** Wraps each slow per-item loop in a progress bar. */
 	track: ProgressTracker;
@@ -324,11 +357,13 @@ async function resolveOptions({
 		flags.wal === true ||
 		flags.stale === true ||
 		flags.compress === true ||
-		flags.strip === true;
+		flags.strip === true ||
+		flags.workspaces === true;
 	const archiveSelected = selected && flags.archive === true;
 	const staleSelected = selected && flags.stale === true;
 	const compressSelected = selected && flags.compress === true;
 	const stripSelected = selected && flags.strip === true;
+	const workspacesSelected = selected && flags.workspaces === true;
 	const needsArchiveSettings =
 		archiveSelected &&
 		(flags.coldArchiveAfterDays === undefined ||
@@ -338,8 +373,14 @@ async function resolveOptions({
 		staleSelected && (flags.staleRetainNewest === undefined || flags.staleRetainDays === undefined);
 	const needsCompressSettings = compressSelected && flags.compressAfterDays === undefined;
 	const needsStripSettings = stripSelected && flags.stripAfterDays === undefined;
+	const needsWorkspacesSettings = workspacesSelected && flags.trashRetainDays === undefined;
 	const settings =
-		!selected || needsArchiveSettings || needsStaleSettings || needsCompressSettings || needsStripSettings
+		!selected ||
+		needsArchiveSettings ||
+		needsStaleSettings ||
+		needsCompressSettings ||
+		needsStripSettings ||
+		needsWorkspacesSettings
 			? flags.apply === true
 				? await Settings.loadIsolated({ agentDir })
 				: await Settings.loadReadOnly({ agentDir })
@@ -355,6 +396,7 @@ async function resolveOptions({
 		runStale: selected ? flags.stale === true : read(cfgGcStale),
 		runCompress: selected ? flags.compress === true : read(cfgGcCompress),
 		runStrip: selected ? flags.strip === true : read(cfgGcStrip),
+		runWorkspaces: selected ? flags.workspaces === true : read(cfgGcWorkspaces),
 		coldArchiveAfterDays: numberSetting(
 			flags.coldArchiveAfterDays,
 			read(cfgGcColdArchiveAfterDays),
@@ -382,6 +424,8 @@ async function resolveOptions({
 			cfgGcCompressAfterDays.default,
 		),
 		stripAfterDays: numberSetting(flags.stripAfterDays, read(cfgGcStripAfterDays), cfgGcStripAfterDays.default),
+		trashRetainDays: numberSetting(flags.trashRetainDays, read(cfgGcTrashRetainDays), cfgGcTrashRetainDays.default),
+		workbenchRoot: flags.workbenchRoot ? path.resolve(flags.workbenchRoot) : undefined,
 		walBusyTimeoutMs,
 		track: createProgressTracker(progress),
 	};
@@ -394,6 +438,7 @@ export function collectGcErrors(result: GcResult): string[] {
 		...(result.blobs?.errors ?? []).map(error => `blobs: ${error}`),
 		...(result.archive?.errors ?? []).map(error => `archive: ${error}`),
 		...(result.compress?.errors ?? []).map(error => `compress: ${error}`),
+		...(result.workspaces?.errors ?? []).map(error => `workspaces: ${error}`),
 	];
 }
 
@@ -2263,11 +2308,108 @@ async function checkpointWal(dbPath: string, apply: boolean, busyTimeoutMs: numb
 	return result;
 }
 
+function resolveWorkbenchRootForGc(options: Pick<ResolvedGcOptions, "agentDir" | "workbenchRoot">): string | undefined {
+	if (options.workbenchRoot) return options.workbenchRoot;
+	const configRoot = getConfigRootDir();
+	if (normalizePathForComparison(options.agentDir) === normalizePathForComparison(path.join(configRoot, "agent"))) {
+		return configRoot;
+	}
+	if (path.basename(options.agentDir) === "agent") {
+		return path.dirname(options.agentDir);
+	}
+	return undefined;
+}
+
+async function runWorkspacesGc(options: ResolvedGcOptions): Promise<WorkspacesGcResult> {
+	const result: WorkspacesGcResult = {
+		workspacesScanned: 0,
+		referencedWorkspaces: 0,
+		unreferencedWorkspaces: 0,
+		wouldDeleteWorkspaces: 0,
+		deletedWorkspaces: 0,
+		workspaceBytes: 0,
+		workspaces: [],
+		trashScanned: 0,
+		expiredTrash: 0,
+		wouldDeleteTrash: 0,
+		deletedTrash: 0,
+		trashBytes: 0,
+		errors: [],
+	};
+	const workbenchRoot = resolveWorkbenchRootForGc(options);
+	if (!workbenchRoot) return result;
+
+	// Inspect workspaces before pruning expired Trash so a Trash entry's workspace
+	// is never removed in the same pass as the conversation record.
+	let workspaces: NoProjectWorkspaceInfo[] = [];
+	try {
+		workspaces = await inspectWorkspaces({ root: workbenchRoot, agentDir: options.agentDir });
+	} catch (error) {
+		result.errors.push(`inspect workspaces: ${errorMessage(error)}`);
+	}
+	result.workspaces = workspaces;
+	result.workspacesScanned = workspaces.length;
+
+	for (const ws of workspaces) {
+		if (!ws.removable) {
+			result.referencedWorkspaces += 1;
+			continue;
+		}
+		result.unreferencedWorkspaces += 1;
+		result.wouldDeleteWorkspaces += 1;
+		result.workspaceBytes += ws.bytes;
+		if (options.apply) {
+			try {
+				await fs.rm(ws.path, { recursive: true, force: true });
+				using store = await WorkbenchStore.open(workbenchRoot);
+				store.removeWorkspaceRecord(ws.sessionId);
+				result.deletedWorkspaces += 1;
+			} catch (error) {
+				result.errors.push(`remove workspace ${ws.sessionId}: ${errorMessage(error)}`);
+			}
+		}
+	}
+
+	const trashCutoffMs = Date.now() - options.trashRetainDays * DAY_MS;
+	try {
+		const trashed = await listTrashedSessions({ root: workbenchRoot });
+		result.trashScanned = trashed.length;
+		for (const item of trashed) {
+			if (item.trashedAt > trashCutoffMs) continue;
+			result.expiredTrash += 1;
+			result.wouldDeleteTrash += 1;
+			result.trashBytes += item.bytes;
+			if (options.apply) {
+				try {
+					await purgeTrashedSession({
+						sessionId: item.sessionId,
+						confirmSessionId: item.sessionId,
+						root: workbenchRoot,
+					});
+					result.deletedTrash += 1;
+				} catch (error) {
+					result.errors.push(`purge trash ${item.sessionId}: ${errorMessage(error)}`);
+				}
+			}
+		}
+	} catch (error) {
+		result.errors.push(`inspect trash: ${errorMessage(error)}`);
+	}
+
+	return result;
+}
+
 async function runWalGc(options: ResolvedGcOptions): Promise<WalGcResult> {
+	const dbPaths = [getHistoryDbPath(options.agentDir), getModelDbPath(options.agentDir)];
+	const workbenchRoot = resolveWorkbenchRootForGc(options);
+	if (workbenchRoot) {
+		const workbenchDbPath = path.join(workbenchRoot, "workbench.sqlite3");
+		if (await pathExists(workbenchDbPath)) {
+			dbPaths.push(workbenchDbPath);
+		}
+	}
 	const databases = await Promise.all(
-		[getHistoryDbPath(options.agentDir), getModelDbPath(options.agentDir)].map(dbPath =>
-			checkpointWal(dbPath, options.apply, options.walBusyTimeoutMs),
-		),
+		dbPaths.map(dbPath => checkpointWal(dbPath, options.apply, options.walBusyTimeoutMs)),
 	);
 	return {
 		databases,
@@ -2499,6 +2641,13 @@ function renderText(result: GcResult): string {
 			if (compress.errors.length > 0) lines.push(`compress errors: ${compress.errors.length}`);
 		}
 	}
+	if (result.workspaces) {
+		const ws = result.workspaces;
+		lines.push(
+			`workspaces: ${ws.deletedWorkspaces}/${ws.wouldDeleteWorkspaces} unreferenced (${ws.referencedWorkspaces} referenced), ${formatBytes(ws.workspaceBytes)}; trash: ${ws.deletedTrash}/${ws.wouldDeleteTrash} expired (${ws.trashScanned} total), ${formatBytes(ws.trashBytes)}`,
+		);
+		if (ws.errors.length > 0) lines.push(`workspaces errors: ${ws.errors.length}`);
+	}
 	if (result.wal) {
 		const state = result.wal.checkpointed ? "checkpointed" : "checkpoint dry-run";
 		lines.push(`wal: ${state}, ${formatBytes(result.wal.walBytes)} across ${result.wal.databases.length} dbs`);
@@ -2522,6 +2671,7 @@ export async function runGcCommand(args: GcCommandArgs): Promise<GcResult> {
 		if (options.runBlobs) next.blobs = await runBlobGc(options, archiveRoot);
 		if (options.runArchive) next.archive = await runArchiveGc(options, archiveRoot, registeredSessionPaths);
 		if (options.runCompress) next.compress = await runCompressGc(options, archiveRoot);
+		if (options.runWorkspaces) next.workspaces = await runWorkspacesGc(options);
 		if (options.runWal) next.wal = await runWalGc(options);
 		return next;
 	});

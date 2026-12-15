@@ -529,6 +529,18 @@ export const systemPromptTemplatePatterns = cfgSystemPromptTemplates.map(templat
 	compileModelPatterns(templates, (templatePath: string) => templatePath),
 );
 
+export const cfgFreeHandWorkflow = register({
+	id: "workflow.freehand",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "model",
+		group: "Prompt",
+		label: "FreeHand Workflow",
+		description: "Add FreeHand-inspired guidance for choosing tools and keeping working context compact.",
+	},
+});
+
 export const cfgIncludeWorkspaceTree = register({
 	id: "includeWorkspaceTree",
 	type: "boolean",

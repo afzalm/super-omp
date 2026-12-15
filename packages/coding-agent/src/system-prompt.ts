@@ -58,6 +58,7 @@ import {
 import { cfgSecretsEnabled } from "./secrets/settings";
 import { cfgToolsFormat } from "./session/context-settings";
 import {
+	cfgFreeHandWorkflow,
 	cfgIncludeModelInPrompt,
 	cfgIncludeWorkspaceTree,
 	cfgInlineToolDescriptors,
@@ -74,6 +75,7 @@ import { cfgToolsCommandDocs, cfgToolsCommandInline, cfgToolsIntentTracing, cfgV
  * roots rebuild through their own reconcile instead.
  */
 export const cfgSystemPromptInputs = combine({
+	freeHandWorkflow: cfgFreeHandWorkflow,
 	personality: cfgPersonality,
 	systemPromptTemplates: cfgSystemPromptTemplates,
 	includeModelInPrompt: cfgIncludeModelInPrompt,

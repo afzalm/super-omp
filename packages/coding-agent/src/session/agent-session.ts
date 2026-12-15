@@ -266,6 +266,7 @@ import goalTodoContextPrompt from "../prompts/goals/goal-todo-context.md" with {
 import anthropicUsageWrapUpPrompt from "../prompts/system/anthropic-usage-wrap-up.md" with { type: "text" };
 import autoContinuePrompt from "../prompts/system/auto-continue.md" with { type: "text" };
 import checkpointActiveNoticeTemplate from "../prompts/system/checkpoint-active-notice.md" with { type: "text" };
+import freeHandUsageTemplate from "../prompts/system/freehand-usage.md" with { type: "text" };
 import interruptedThinkingTemplate from "../prompts/system/interrupted-thinking.md" with { type: "text" };
 import restoredSubagentsTemplate from "../prompts/system/restored-subagents.md" with { type: "text" };
 import manualContinuePrompt from "../prompts/system/manual-continue.md" with { type: "text" };
@@ -692,6 +693,7 @@ import {
 	cfgCodexResets,
 	cfgDefaultThinkingLevel,
 	cfgExternalThinking,
+	cfgFreeHandWorkflow,
 	cfgPowerSleepPrevention,
 	cfgPrewalkAutoTarget,
 	cfgPrewalkEnabled,
@@ -3267,6 +3269,28 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// Mid-run todo reconciliation — evaluated at injection time so a turn
 			// that flips a todo just before this poll suppresses the nudge.
 			thunks.push(() => this.#todo.takeMidRunNudge());
+			// A meter rides an existing tool continuation. A stop-boundary aside would start another call.
+			if (boundary === "work" && cfgFreeHandWorkflow.get(this.settings)) {
+				thunks.push(() => {
+					const stats = this.getSessionStatsWithoutAiu();
+					const timestamp = Date.now();
+					return {
+						role: "custom",
+						customType: "freehand-usage",
+						display: false,
+						timestamp,
+						content: prompt.render(freeHandUsageTemplate, {
+							context: stats.contextUsage?.tokens,
+							window: stats.contextUsage?.contextWindow,
+							tokens: stats.tokens.total,
+							partial: Boolean(stats.tokensMissingCalls),
+							cost: stats.cost > 0 ? stats.cost.toFixed(4) : undefined,
+							elapsed:
+								this.#runStartedAt === undefined ? undefined : formatDuration(timestamp - this.#runStartedAt),
+						}),
+					};
+				});
+			}
 			const contextNotesReminder = this.#experimentalContextNotesReminder;
 			if (contextNotesReminder) {
 				this.#experimentalContextNotesReminder = undefined;

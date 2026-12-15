@@ -117,6 +117,9 @@ import { createWarpEventBridgeExtension } from "./modes/warp-events";
 import { AgentLifecycleManager, type PersistedSubagentReviverFactory } from "./registry/agent-lifecycle";
 import type { CreateAgentSessionOptions, CreateAgentSessionResult, createAgentSession } from "./sdk";
 import type { AgentSession } from "./session/agent-session";
+import { checkProjectTrust, requireWorkbenchTrust } from "./session/repo-trust";
+import { normalizeSessionWorkspace } from "./session/session-workspace";
+import { createInterface } from "node:readline/promises";
 import {
 	createAuthStorageSettingsSync,
 	describeAuthBrokerStartupError,
@@ -612,6 +615,7 @@ export function createAcpSessionFactory(args: AcpSessionFactoryOptions): AcpSess
 		apiKeyProvider = provider;
 	};
 	return async (cwd, factoryOptions) => {
+		await requireWorkbenchTrust(cwd);
 		// A long-running ACP server outlives rule and context-file edits; each session/new re-reads them.
 		resetCapabilities();
 		const nextSettings = await args.settings.cloneForCwd(cwd);
@@ -960,8 +964,6 @@ async function promptMoveSession(
 	if (!process.stdin.isTTY) return "unavailable";
 	const message = `Session's directory no longer exists (${session.cwd}). Move (re-root) it into the current directory? [Y/n] `;
 	pauseStartupWatchdog();
-	// Missing-session-directory prompt boundary; ordinary launches do not need node:readline.
-	const { createInterface } = await import("node:readline/promises");
 	const rl = createInterface({ input: process.stdin, output });
 	try {
 		const answer = (await rl.question(message)).trim().toLowerCase();
@@ -1140,6 +1142,7 @@ async function switchToResumedProject(
 	}
 
 	// Let the launch-cwd preload settle before clearing and re-warming its caches.
+	await requireWorkbenchTrust(resumedCwd);
 	await pluginPreloadPromise.catch(() => {});
 	try {
 		setProjectDir(resumedCwd);
@@ -1817,6 +1820,36 @@ export async function disposeSessionQuietly(session: AgentSession): Promise<void
 	await session.dispose().catch(() => undefined);
 }
 
+async function reviewStartupProjects(args: Args): Promise<boolean> {
+	const forceReview = process.env.OMP_WORKBENCH_TRUST === "review";
+	if (!forceReview && process.env.OMP_WORKBENCH_TRUST !== "1") return false;
+	const interactive =
+		process.stdin.isTTY && process.stderr.isTTY && !args.print && (!args.mode || args.mode === "text");
+	if (forceReview && !interactive) throw new Error("Project trust review requires an interactive terminal.");
+	const workspace = normalizeSessionWorkspace({ cwd: getProjectDir(), directories: args.addDir });
+	for (const directory of workspace.directories) {
+		await checkProjectTrust(directory, {
+			forceReview,
+			review: interactive
+				? async (canonical, previous) => {
+						pauseStartupWatchdog();
+						const reader = createInterface({ input: process.stdin, output: process.stderr });
+						try {
+							const answer = await reader.question(
+								`Trust ${JSON.stringify(canonical)} (${previous ?? "unreviewed"}) to load project instructions, extensions and MCP servers? [y/N] `,
+							);
+							return /^(y|yes)$/i.test(answer.trim()) ? "trusted" : "untrusted";
+						} finally {
+							reader.close();
+							resumeStartupWatchdog();
+						}
+					}
+				: undefined,
+		});
+	}
+	return forceReview;
+}
+
 export async function runRootCommand(
 	parsedArgs: Args,
 	rawArgs: string[],
@@ -1830,6 +1863,7 @@ export async function runRootCommand(
 
 		try {
 			await logger.time("applyStartupCwd", applyStartupCwd, parsedArgs);
+			if (!parsedArgs.help && !parsedArgs.version && (await reviewStartupProjects(parsedArgs))) process.exit(0);
 		} catch (error: unknown) {
 			exitWithError(`Error: ${errorMessage(error)}`);
 		}

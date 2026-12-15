@@ -55,10 +55,13 @@ import { touchHookDir } from "../eval/touch-hook/stage";
 import {
 	cfgBashDirenv,
 	cfgBashDirenvLoadTimeoutMs,
+	cfgBashEnvironmentPolicy,
 	cfgShellMinimizer,
 	cfgShellPath,
+	type ShellEnvironmentPolicy,
 	type ShellMinimizerSettings,
 } from "./settings";
+import { applyShellEnvUnsets, filterShellEnv, isShellEnvironmentPolicyActive } from "./shell-env-policy";
 
 /**
  * Environment naming the agent session a command runs for: `PI_SESSION_ID` and
@@ -107,6 +110,8 @@ export interface BashExecutorOptions {
 	seedSessionKey?: string;
 	/** Additional environment variables to inject */
 	env?: Record<string, string>;
+	/** Subprocess credential/environment filtering policy (`bash.environmentPolicy`). */
+	environmentPolicy?: Partial<ShellEnvironmentPolicy>;
 	/** Run through the configured user shell instead of the embedded shell parsing directly. */
 	useUserShell?: boolean;
 	/** Run supported user shells (zsh/fish) on a headless PTY; requires `useUserShell`. */
@@ -836,7 +841,13 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	const baseShellConfig = settings.getShellConfig();
 	const shellConfig =
 		options?.useUserShell === true ? resolveUserShellConfig(settings, baseShellConfig) : baseShellConfig;
-	const { shell, args, env: shellEnv, prefix } = shellConfig;
+	const { shell, args, env: rawShellEnv, prefix } = shellConfig;
+	const envPolicy = options?.environmentPolicy ?? cfgBashEnvironmentPolicy.get(settings);
+	const policyActive = isShellEnvironmentPolicyActive(envPolicy);
+	const filteredBaseEnv = policyActive
+		? filterShellEnv({ ...process.env, ...rawShellEnv }, envPolicy)
+		: { env: rawShellEnv, unset: [] };
+	const shellEnv = filteredBaseEnv.env;
 	const bashShell = isBashShell(shell);
 	// `!` hotkey commands on zsh/fish run in a real PTY: interactive shell
 	// startup (zle, job control, gitstatus) needs a TTY, and tools only emit
@@ -877,14 +888,22 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			commandPrefix: prefix,
 		}),
 	]);
-	const commandEnv = buildNonInteractiveEnv(preflight.env, { inheritLocale: options?.useUserShell === true });
+	const filteredPreflight = policyActive
+		? filterShellEnv(preflight.env ?? {}, envPolicy)
+		: { env: preflight.env, unset: [] };
+	const commandEnv = buildNonInteractiveEnv(filteredPreflight.env, { inheritLocale: options?.useUserShell === true });
 	const runCdInPersistentShell = options?.useUserShell === true && !prefix && isPersistentShellCdCommand(command);
+	const policyUnsets = policyActive ? [...new Set([...filteredBaseEnv.unset, ...filteredPreflight.unset])].sort() : [];
+	const policyCommand =
+		policyActive && !usePty && (bashShell || options?.useUserShell !== true)
+			? applyShellEnvUnsets(preflight.command, policyUnsets, filteredPreflight.env)
+			: preflight.command;
 	// Never wrap in cmd.exe: it is only the Windows no-bash fallback for spawn
 	// paths, and the embedded shell runs the POSIX line better directly.
 	const finalCommand =
 		options?.useUserShell === true && !bashShell && !isCmdShell(shell) && !runCdInPersistentShell
-			? buildUserShellCommand(shell, args, preflight.command)
-			: preflight.command;
+			? buildUserShellCommand(shell, args, policyCommand)
+			: policyCommand;
 
 	// Create output sink for truncation and artifact handling
 	const graphics = new TerminalGraphicsDecoder();

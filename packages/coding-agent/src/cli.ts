@@ -674,6 +674,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
 	let stopStartupComposer: (() => void) | undefined;
 	if (
+		!process.env.OMP_WORKBENCH_TRUST &&
 		!process.env.PI_TIMING &&
 		process.stdin.isTTY === true &&
 		process.stdout.isTTY === true &&
